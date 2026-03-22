@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "京东商品采集器 Lite",
+  "version": "3.0",
+  "description": "采集京东商品详情页的商品头图、商品视频和最多100条评论，支持批量采集并按商品标题自动保存到本地。",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "downloads",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://search.jd.com/*",
+    "https://pro.jd.com/*",
+    "https://item.jd.com/*",
+    "https://item.jd.cn/*",
+    "https://club.jd.com/*",
+    "https://img10.360buyimg.com/*",
+    "https://img30.360buyimg.com/*",
+    "https://img.300hu.com/*",
+    "https://vod.300hu.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}

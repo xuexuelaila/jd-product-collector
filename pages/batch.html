@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>批量采集 - 京东商品信息采集器</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f5f5f5;
+      padding: 20px;
+      min-width: 800px;
+    }
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      background: white;
+      border-radius: 12px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.1);
+      overflow: hidden;
+    }
+    .header {
+      background: linear-gradient(135deg, #e52e1a 0%, #c41230 100%);
+      color: white;
+      padding: 20px 30px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .header h1 {
+      font-size: 20px;
+      font-weight: 600;
+    }
+    .header .back-btn {
+      background: rgba(255,255,255,0.2);
+      border: none;
+      color: white;
+      padding: 8px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: background 0.2s;
+    }
+    .header .back-btn:hover {
+      background: rgba(255,255,255,0.3);
+    }
+    .content {
+      padding: 30px;
+    }
+    .section {
+      margin-bottom: 30px;
+    }
+    .section-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: #333;
+      margin-bottom: 15px;
+      display: flex;
+      align-items: center;
+    }
+    .section-title::before {
+      content: '';
+      width: 4px;
+      height: 16px;
+      background: #e52e1a;
+      margin-right: 10px;
+      border-radius: 2px;
+    }
+    .input-area {
+      margin-bottom: 20px;
+    }
+    .input-area textarea {
+      width: 100%;
+      min-height: 150px;
+      padding: 15px;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      font-size: 14px;
+      font-family: monospace;
+      resize: vertical;
+      transition: border-color 0.2s;
+    }
+    .input-area textarea:focus {
+      outline: none;
+      border-color: #e52e1a;
+    }
+    .input-hint {
+      font-size: 12px;
+      color: #999;
+      margin-top: 8px;
+    }
+    .input-hint code {
+      background: #f5f5f5;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: monospace;
+    }
+    .btn-group {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+    .btn {
+      padding: 12px 24px;
+      font-size: 14px;
+      font-weight: 600;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #e52e1a 0%, #c41230 100%);
+      color: white;
+    }
+    .btn-primary:hover {
+      box-shadow: 0 4px 12px rgba(229, 46, 26, 0.4);
+      transform: translateY(-1px);
+    }
+    .btn-primary:disabled {
+      background: #ccc;
+      cursor: not-allowed;
+      transform: none;
+      box-shadow: none;
+    }
+    .btn-secondary {
+      background: #f5f5f5;
+      color: #666;
+    }
+    .btn-secondary:hover {
+      background: #eee;
+    }
+    .btn-success {
+      background: linear-gradient(135deg, #4CAF50 0%, #388E3C 100%);
+      color: white;
+    }
+    .btn-success:hover {
+      box-shadow: 0 4px 12px rgba(76, 175, 80, 0.4);
+    }
+    .btn-warning {
+      background: linear-gradient(135deg, #FF9800 0%, #F57C00 100%);
+      color: white;
+    }
+    .btn-warning:hover {
+      box-shadow: 0 4px 12px rgba(255, 152, 0, 0.4);
+    }
+    .progress-section {
+      background: #f9f9f9;
+      border-radius: 8px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .progress-stats {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 15px;
+      margin-bottom: 15px;
+    }
+    .stat-item {
+      text-align: center;
+      padding: 15px;
+      background: white;
+      border-radius: 8px;
+    }
+    .stat-item .num {
+      font-size: 28px;
+      font-weight: bold;
+      color: #e52e1a;
+    }
+    .stat-item .label {
+      font-size: 12px;
+      color: #666;
+      margin-top: 5px;
+    }
+    .progress-bar {
+      width: 100%;
+      height: 8px;
+      background: #e0e0e0;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #e52e1a 0%, #c41230 100%);
+      transition: width 0.3s;
+      width: 0%;
+    }
+    .queue-list {
+      max-height: 300px;
+      overflow-y: auto;
+      border: 1px solid #eee;
+      border-radius: 8px;
+    }
+    .queue-item {
+      display: flex;
+      align-items: center;
+      padding: 12px 15px;
+      border-bottom: 1px solid #eee;
+      font-size: 13px;
+    }
+    .queue-item:last-child {
+      border-bottom: none;
+    }
+    .queue-item .status {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      margin-right: 12px;
+      flex-shrink: 0;
+    }
+    .queue-item .status.pending {
+      background: #999;
+    }
+    .queue-item .status.processing {
+      background: #FF9800;
+    }
+    .queue-item .status.completed {
+      background: #4CAF50;
+    }
+    .queue-item .status.failed {
+      background: #f44336;
+    }
+    .queue-item .url {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: #333;
+    }
+    .queue-item .error {
+      color: #f44336;
+      font-size: 12px;
+      margin-left: 10px;
+    }
+    .log-section {
+      background: #1a1a1a;
+      border-radius: 8px;
+      padding: 15px;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+    .log-entry {
+      font-family: monospace;
+      font-size: 12px;
+      padding: 4px 0;
+      color: #ccc;
+    }
+    .log-entry.info {
+      color: #4CAF50;
+    }
+    .log-entry.error {
+      color: #f44336;
+    }
+    .log-entry.warn {
+      color: #FF9800;
+    }
+    .hidden {
+      display: none;
+    }
+    .status-badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      margin-left: 10px;
+    }
+    .status-badge.idle {
+      background: #f5f5f5;
+      color: #666;
+    }
+    .status-badge.running {
+      background: #fff3e0;
+      color: #ef6c00;
+    }
+    .status-badge.paused {
+      background: #ffebee;
+      color: #c62828;
+    }
+    .status-badge.completed {
+      background: #e8f5e9;
+      color: #2e7d32;
+    }
+    .completion-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      padding: 24px;
+    }
+    .completion-overlay.show {
+      display: flex;
+    }
+    .completion-card {
+      width: min(560px, 100%);
+      background: white;
+      border-radius: 18px;
+      padding: 28px;
+      box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+    }
+    .completion-title {
+      font-size: 24px;
+      font-weight: 700;
+      color: #1f2937;
+      margin-bottom: 10px;
+    }
+    .completion-desc {
+      color: #4b5563;
+      line-height: 1.7;
+      margin-bottom: 20px;
+    }
+    .completion-summary {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .completion-stat {
+      background: #f8fafc;
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .completion-stat .num {
+      font-size: 26px;
+      font-weight: 700;
+      color: #c41230;
+    }
+    .completion-stat .label {
+      font-size: 12px;
+      color: #64748b;
+      margin-top: 6px;
+    }
+    .completion-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .completion-actions .btn {
+      flex: 1;
+      min-width: 140px;
+    }
+    .btn-info {
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      color: white;
+    }
+    .btn-info:hover {
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>批量采集</h1>
+      <button class="back-btn" id="backBtn">返回主页</button>
+    </div>
+
+    <div class="content">
+      <!-- 输入区域 -->
+      <div class="section">
+        <div class="section-title">
+          输入商品链接
+          <span class="status-badge idle" id="statusBadge">空闲</span>
+        </div>
+        <div class="input-area">
+          <textarea id="linksInput" placeholder="请输入京东商品链接，每行一个&#10;例如：&#10;https://item.jd.com/100207440191.html&#10;https://item.jd.com/3742086.html"></textarea>
+          <div class="input-hint">
+            支持 item.jd.com 和 item.jd.cn 格式的链接，每行一个
+          </div>
+        </div>
+      </div>
+
+      <!-- 操作按钮 -->
+      <div class="section">
+        <div class="btn-group">
+          <button class="btn btn-primary" id="startBtn">开始采集</button>
+          <button class="btn btn-secondary" id="pauseBtn" disabled>暂停</button>
+          <button class="btn btn-secondary" id="resumeBtn" disabled>继续</button>
+          <button class="btn btn-warning" id="stopBtn" disabled>停止</button>
+          <button class="btn btn-secondary" id="retryBtn" disabled>重试失败</button>
+          <button class="btn btn-success" id="exportBtn" disabled style="display: none;">导出摘要CSV</button>
+          <button class="btn btn-info" id="exportExcelBtn" disabled style="display: none;">导出 Excel</button>
+          <button class="btn" id="exportJSONBtn" disabled style="display: none;">导出 JSON</button>
+          <button class="btn" id="downloadMediaBtn" disabled style="display: none;">下载媒体</button>
+          <button class="btn btn-secondary" id="clearBtn">清空</button>
+        </div>
+      </div>
+
+      <!-- 进度区域 -->
+      <div class="section hidden" id="progressSection">
+        <div class="section-title">采集进度</div>
+        <div class="progress-section">
+          <div class="progress-stats">
+            <div class="stat-item">
+              <div class="num" id="totalCount">0</div>
+              <div class="label">总数</div>
+            </div>
+            <div class="stat-item">
+              <div class="num" id="pendingCount">0</div>
+              <div class="label">待处理</div>
+            </div>
+            <div class="stat-item">
+              <div class="num" id="processingCount">0</div>
+              <div class="label">处理中</div>
+            </div>
+            <div class="stat-item">
+              <div class="num" id="completedCount">0</div>
+              <div class="label">已完成</div>
+            </div>
+            <div class="stat-item">
+              <div class="num" id="failedCount">0</div>
+              <div class="label">失败</div>
+            </div>
+          </div>
+          <div class="progress-bar">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 队列列表 -->
+      <div class="section hidden" id="queueSection">
+        <div class="section-title">采集队列</div>
+        <div class="queue-list" id="queueList"></div>
+      </div>
+
+      <!-- 日志区域 -->
+      <div class="section hidden" id="logSection">
+        <div class="section-title">运行日志</div>
+        <div class="log-section" id="logSectionContent"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 批量采集脚本 -->
+  <div class="completion-overlay" id="completionOverlay">
+    <div class="completion-card">
+      <div class="completion-title">批量采集完成</div>
+      <div class="completion-desc" id="completionDesc">结果已保存，正在自动下载商品头图、视频和评论。</div>
+      <div class="completion-summary">
+        <div class="completion-stat">
+          <div class="num" id="completionSuccess">0</div>
+          <div class="label">成功</div>
+        </div>
+        <div class="completion-stat">
+          <div class="num" id="completionFail">0</div>
+          <div class="label">失败</div>
+        </div>
+        <div class="completion-stat">
+          <div class="num" id="completionTotal">0</div>
+          <div class="label">总数</div>
+        </div>
+      </div>
+      <div class="completion-actions">
+        <button class="btn btn-info" id="completionExportExcelBtn" style="display: none;">导出 Excel</button>
+        <button class="btn btn-success" id="completionExportCsvBtn" style="display: none;">导出摘要CSV</button>
+        <button class="btn btn-secondary" id="completionStayBtn">留在当前页</button>
+        <button class="btn btn-primary" id="completionReturnBtn">返回主采集页</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="../modules/export-utils.js"></script>
+  <script src="batch.js"></script>
+</body>
+</html>

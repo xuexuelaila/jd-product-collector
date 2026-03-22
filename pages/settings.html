@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>设置 - 京东商品信息采集器</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f5f5f5;
+      padding: 20px;
+      min-width: 600px;
+    }
+    .container {
+      max-width: 800px;
+      margin: 0 auto;
+      background: white;
+      border-radius: 12px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.1);
+      overflow: hidden;
+    }
+    .header {
+      background: linear-gradient(135deg, #e52e1a 0%, #c41230 100%);
+      color: white;
+      padding: 20px 30px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .header h1 {
+      font-size: 20px;
+      font-weight: 600;
+    }
+    .header .back-btn {
+      background: rgba(255,255,255,0.2);
+      border: none;
+      color: white;
+      padding: 8px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: background 0.2s;
+    }
+    .header .back-btn:hover {
+      background: rgba(255,255,255,0.3);
+    }
+    .content {
+      padding: 30px;
+    }
+    .section {
+      margin-bottom: 30px;
+    }
+    .section-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: #333;
+      margin-bottom: 15px;
+      display: flex;
+      align-items: center;
+    }
+    .section-title::before {
+      content: '';
+      width: 4px;
+      height: 16px;
+      background: #e52e1a;
+      margin-right: 10px;
+      border-radius: 2px;
+    }
+    .form-group {
+      margin-bottom: 20px;
+    }
+    .form-group label {
+      display: block;
+      font-size: 14px;
+      color: #333;
+      margin-bottom: 8px;
+      font-weight: 500;
+    }
+    .form-group input[type="text"],
+    .form-group input[type="password"] {
+      width: 100%;
+      padding: 12px 15px;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      font-size: 14px;
+      transition: border-color 0.2s;
+    }
+    .form-group input:focus {
+      outline: none;
+      border-color: #e52e1a;
+    }
+    .form-group .hint {
+      font-size: 12px;
+      color: #999;
+      margin-top: 6px;
+    }
+    .form-group .hint a {
+      color: #e52e1a;
+      text-decoration: none;
+    }
+    .form-group .hint a:hover {
+      text-decoration: underline;
+    }
+    .btn {
+      padding: 12px 24px;
+      font-size: 14px;
+      font-weight: 600;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #e52e1a 0%, #c41230 100%);
+      color: white;
+    }
+    .btn-primary:hover {
+      box-shadow: 0 4px 12px rgba(229, 46, 26, 0.4);
+      transform: translateY(-1px);
+    }
+    .btn-secondary {
+      background: #f5f5f5;
+      color: #666;
+    }
+    .btn-secondary:hover {
+      background: #eee;
+    }
+    .btn-group {
+      display: flex;
+      gap: 10px;
+      margin-top: 20px;
+    }
+    .status-box {
+      padding: 15px;
+      border-radius: 8px;
+      margin-top: 15px;
+      font-size: 14px;
+    }
+    .status-box.idle {
+      background: #f5f5f5;
+      color: #666;
+    }
+    .status-box.success {
+      background: #e8f5e9;
+      color: #2e7d32;
+    }
+    .status-box.error {
+      background: #ffebee;
+      color: #c62828;
+    }
+    .status-box.testing {
+      background: #fff3e0;
+      color: #ef6c00;
+    }
+    .info-card {
+      background: #f9f9f9;
+      border-radius: 8px;
+      padding: 20px;
+      margin-top: 20px;
+    }
+    .info-card h3 {
+      font-size: 14px;
+      color: #333;
+      margin-bottom: 12px;
+    }
+    .info-card p {
+      font-size: 13px;
+      color: #666;
+      line-height: 1.6;
+      margin-bottom: 8px;
+    }
+    .info-card ul {
+      margin-left: 20px;
+      font-size: 13px;
+      color: #666;
+    }
+    .info-card li {
+      margin-bottom: 5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>设置</h1>
+      <button class="back-btn" id="backBtn">返回主页</button>
+    </div>
+
+    <div class="content">
+      <!-- OCR 设置 -->
+      <div class="section">
+        <div class="section-title">百度 OCR 设置</div>
+
+        <div class="form-group">
+          <label for="apiKey">API Key</label>
+          <input type="text" id="apiKey" placeholder="请输入百度 OCR API Key">
+          <div class="hint">在 <a href="https://console.bce.baidu.com/ai/#/ai/ocr/overview/index" target="_blank">百度智能云控制台</a> 获取</div>
+        </div>
+
+        <div class="form-group">
+          <label for="secretKey">Secret Key</label>
+          <input type="password" id="secretKey" placeholder="请输入百度 OCR Secret Key">
+          <div class="hint">创建应用后可获得 Secret Key</div>
+        </div>
+
+        <div class="btn-group">
+          <button class="btn btn-primary" id="saveBtn">保存设置</button>
+          <button class="btn btn-secondary" id="testBtn">测试连接</button>
+        </div>
+
+        <div class="status-box idle" id="statusBox">
+          请配置 API Key 后测试连接
+        </div>
+      </div>
+
+      <!-- 使用说明 -->
+      <div class="section">
+        <div class="section-title">使用说明</div>
+
+        <div class="info-card">
+          <h3>如何获取百度 OCR API Key</h3>
+          <ol>
+            <li>访问 <a href="https://console.bce.baidu.com/ai/" target="_blank">百度智能云控制台</a></li>
+            <li>选择「文字识别」服务</li>
+            <li>点击「立即使用」或「创建应用」</li>
+            <li>填写应用名称，选择「通用文字识别」</li>
+            <li>创建完成后，在应用列表中查看 API Key 和 Secret Key</li>
+          </ol>
+        </div>
+
+        <div class="info-card">
+          <h3>免费额度</h3>
+          <ul>
+            <li>通用文字识别：1000次/天</li>
+            <li>通用文字识别（高精度版）：500次/天</li>
+            <li>超过免费额度后按次计费（约0.001元/次）</li>
+          </ul>
+        </div>
+
+        <div class="info-card">
+          <h3>OCR 功能说明</h3>
+          <p>OCR 功能用于识别商品详情图片中的文字内容：</p>
+          <ul>
+            <li>自动采集商品详情图</li>
+            <li>调用百度 OCR 识别图片文字</li>
+            <li>输出纯文本格式的识别结果</li>
+            <li>支持批量识别多个商品</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 加载模块 -->
+  <script src="../lib/storage.js"></script>
+  <script src="../modules/ocr/ocr-service.js"></script>
+
+  <script src="settings.js"></script>
+</body>
+</html>
