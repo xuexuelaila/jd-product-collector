@@ -7,6 +7,20 @@ console.log('🟡 初始化全局变量...');
 
 // 存储采集的数据
 let collectedData = [];
+const DEFAULT_ROOT_FOLDER = 'jd-products';
+
+function isItemDetailUrl(url) {
+  const value = String(url || '');
+  return (value.includes('item.jd.com') || value.includes('item.jd.cn')) && /\/\d+\.html/i.test(value);
+}
+
+function isUnionClickUrl(url) {
+  try {
+    return new URL(String(url || '')).hostname === 'union-click.jd.com';
+  } catch {
+    return false;
+  }
+}
 
 // ============ 页面检测 ============
 console.log('🟡 定义 checkCurrentTab 函数...');
@@ -20,7 +34,8 @@ async function checkCurrentTab() {
   console.log('URL包含item.jd.cn:', url.includes('item.jd.cn'));
   console.log('正则匹配结果:', /\/(\d+)\.html/.test(url));
 
-  const isJdItem = (url.includes('item.jd.com') || url.includes('item.jd.cn')) && /\/\d+\.html/.test(url);
+  const isJdItem = isItemDetailUrl(url);
+  const isUnionClick = isUnionClickUrl(url);
 
   const collectBtn = document.getElementById('collectBtn');
   const status = document.getElementById('status');
@@ -29,9 +44,13 @@ async function checkCurrentTab() {
     collectBtn.disabled = false;
     status.textContent = '商品详情页 - 可采集头图、视频、100条评论';
     status.className = 'status';
+  } else if (isUnionClick) {
+    collectBtn.disabled = false;
+    status.textContent = '检测到京东联盟跳转链接 - 点击后将自动跳转并采集';
+    status.className = 'status';
   } else {
     collectBtn.disabled = true;
-    status.textContent = '请打开京东商品详情页';
+    status.textContent = '请打开京东商品详情页或京东联盟跳转链接';
     status.className = 'status error';
   }
 }
@@ -59,6 +78,41 @@ function executeScriptWithTimeout(tabId, func, timeout = 15000) {
   });
 }
 
+async function waitForItemPageFromTab(tabId, timeout = 20000) {
+  const currentTab = await chrome.tabs.get(tabId).catch(() => null);
+  if (currentTab?.url && isItemDetailUrl(currentTab.url)) {
+    return currentTab.url;
+  }
+
+  return new Promise((resolve, reject) => {
+    let timer = null;
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      chrome.tabs.onUpdated.removeListener(handleUpdated);
+    };
+
+    const handleUpdated = (updatedTabId, changeInfo, tab) => {
+      if (updatedTabId !== tabId) return;
+      const candidateUrl = changeInfo.url || tab?.url || '';
+      if (isItemDetailUrl(candidateUrl)) {
+        cleanup();
+        resolve(candidateUrl);
+      }
+    };
+
+    timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('跳转商品详情页超时'));
+    }, timeout);
+
+    chrome.tabs.onUpdated.addListener(handleUpdated);
+  });
+}
+
 function sanitizeFilename(value, fallback = 'untitled') {
   const sanitized = String(value || '')
     .replace(/[\\/:*?"<>|]/g, '_')
@@ -67,6 +121,17 @@ function sanitizeFilename(value, fallback = 'untitled') {
     .slice(0, 100);
 
   return sanitized || fallback;
+}
+
+function getSelectedRootFolder() {
+  const input = document.getElementById('rootFolderInput');
+  return sanitizeFilename(input?.value || DEFAULT_ROOT_FOLDER, DEFAULT_ROOT_FOLDER);
+}
+
+async function persistRootFolderSelection() {
+  const rootFolder = getSelectedRootFolder();
+  await chrome.storage.local.set({ preferredRootFolder: rootFolder });
+  return rootFolder;
 }
 
 function getMediaExtension(url, fallback = 'jpg') {
@@ -94,6 +159,28 @@ function getNormalizedImageExtension(url, mimeType = '') {
 
 function getProductFolderName(item) {
   return sanitizeFilename(item?.title || item?.skuId || '商品', '商品');
+}
+
+function getProductIdentityKey(item, rootFolder = DEFAULT_ROOT_FOLDER) {
+  const productKey = sanitizeFilename(item?.skuId || item?.url || item?.title || 'unknown-product', 'unknown-product');
+  return `${sanitizeFilename(rootFolder, DEFAULT_ROOT_FOLDER)}::${productKey}`;
+}
+
+async function getDownloadedProductMap() {
+  const result = await chrome.storage.local.get(['downloadedProductMap']);
+  return result.downloadedProductMap && typeof result.downloadedProductMap === 'object'
+    ? result.downloadedProductMap
+    : {};
+}
+
+async function markProductDownloaded(item, folder, rootFolder = DEFAULT_ROOT_FOLDER) {
+  const map = await getDownloadedProductMap();
+  map[getProductIdentityKey(item, rootFolder)] = {
+    title: item?.title || '',
+    folder: folder || '',
+    downloadedAt: new Date().toISOString()
+  };
+  await chrome.storage.local.set({ downloadedProductMap: map });
 }
 
 function buildProductAssetQueue(item) {
@@ -193,8 +280,15 @@ async function downloadImageAsset(url, filenameWithoutExt) {
 }
 
 async function downloadCollectedPackage(item, options = {}) {
-  const rootFolder = `${options.baseFolder || 'jd-products'}/${getProductFolderName(item)}`;
+  const baseFolder = sanitizeFilename(options.baseFolder || DEFAULT_ROOT_FOLDER, DEFAULT_ROOT_FOLDER);
+  const rootFolder = `${baseFolder}/${getProductFolderName(item)}`;
   const queue = buildProductAssetQueue(item);
+  const downloadedMap = await getDownloadedProductMap();
+  const identityKey = getProductIdentityKey(item, baseFolder);
+
+  if (downloadedMap[identityKey]) {
+    return { rootFolder, success: 0, failed: 0, total: 0, skipped: true };
+  }
 
   await downloadTextAsset(
     JSON.stringify(Array.isArray(item.comments) ? item.comments.slice(0, 100) : [], null, 2),
@@ -242,7 +336,10 @@ async function downloadCollectedPackage(item, options = {}) {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 
-  return { rootFolder, success, failed, total: queue.length };
+  if (failed === 0) {
+    await markProductDownloaded(item, rootFolder, baseFolder);
+  }
+  return { rootFolder, success, failed, total: queue.length, skipped: false };
 }
 
 async function collectProducts() {
@@ -256,13 +353,17 @@ async function collectProducts() {
 
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const url = tab.url || '';
+    let url = tab.url || '';
 
     console.log('采集检测 - 当前URL:', url);
 
-    const isJdItem = (url.includes('item.jd.com') || url.includes('item.jd.cn')) && /\/\d+\.html/.test(url);
-    if (!isJdItem) {
-      throw new Error('请打开京东商品详情页后再采集');
+    if (isUnionClickUrl(url)) {
+      status.textContent = '正在等待联盟链接跳转到商品详情页...';
+      url = await waitForItemPageFromTab(tab.id, 25000);
+    }
+
+    if (!isItemDetailUrl(url)) {
+      throw new Error('请打开京东商品详情页或京东联盟跳转链接后再采集');
     }
 
     const results = await executeScriptWithTimeout(tab.id, scrapeItemDetail, 120000);
@@ -279,8 +380,9 @@ async function collectProducts() {
       status.textContent = `采集完成，开始保存到本地：${resultData.title || resultData.skuId || '商品'}`;
       status.className = 'status success';
 
+      const rootFolder = await persistRootFolderSelection();
       const downloadResult = await downloadCollectedPackage(resultData, {
-        baseFolder: 'jd-products',
+        baseFolder: rootFolder,
         onProgress: ({ success, failed, total }) => {
           if (total > 0) {
             status.textContent = `正在保存本地文件: ${success + failed}/${total}`;
@@ -288,8 +390,13 @@ async function collectProducts() {
         }
       });
 
-      status.textContent = `已保存到下载目录: ${downloadResult.rootFolder}`;
-      status.className = 'status success';
+      if (downloadResult.skipped) {
+        status.textContent = `已跳过已下载商品: ${downloadResult.rootFolder}`;
+        status.className = 'status';
+      } else {
+        status.textContent = `已保存到下载目录: ${downloadResult.rootFolder}`;
+        status.className = 'status success';
+      }
     } else {
       status.textContent = '采集失败，请刷新页面后重试';
       status.className = 'status error';
@@ -2602,11 +2709,14 @@ async function performOCR() {
 // 初始化
 console.log('🔵 准备调用 checkCurrentTab()...');
 async function initializePopupPage() {
-  const result = await chrome.storage.local.get(['collectedProducts', 'lastBatchSummary']);
+  const result = await chrome.storage.local.get(['collectedProducts', 'lastBatchSummary', 'preferredRootFolder']);
   const storedProducts = Array.isArray(result.collectedProducts) ? result.collectedProducts : [];
   const lastBatchSummary = result.lastBatchSummary || null;
+  const preferredRootFolder = result.preferredRootFolder || DEFAULT_ROOT_FOLDER;
 
   collectedData = storedProducts;
+  const rootFolderInput = document.getElementById('rootFolderInput');
+  if (rootFolderInput) rootFolderInput.value = preferredRootFolder;
 
   const collectBtn = document.getElementById('collectBtn');
   const collectCountEl = document.getElementById('collectCount');

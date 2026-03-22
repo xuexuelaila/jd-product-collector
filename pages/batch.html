@@ -89,6 +89,18 @@
       outline: none;
       border-color: #e52e1a;
     }
+    .folder-input {
+      width: 100%;
+      margin-top: 12px;
+      padding: 12px 14px;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .folder-input:focus {
+      outline: none;
+      border-color: #e52e1a;
+    }
     .input-hint {
       font-size: 12px;
       color: #999;
@@ -244,6 +256,41 @@
       max-height: 200px;
       overflow-y: auto;
     }
+    .failed-box {
+      background: #fff5f5;
+      border: 1px solid #fecaca;
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .failed-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      gap: 12px;
+    }
+    .failed-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #b91c1c;
+    }
+    .failed-textarea {
+      width: 100%;
+      min-height: 120px;
+      padding: 12px;
+      border: 1px solid #fca5a5;
+      border-radius: 8px;
+      font-size: 12px;
+      font-family: monospace;
+      resize: vertical;
+      background: white;
+      color: #7f1d1d;
+    }
+    .failed-hint {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #7f1d1d;
+    }
     .log-entry {
       font-family: monospace;
       font-size: 12px;
@@ -373,8 +420,9 @@
         </div>
         <div class="input-area">
           <textarea id="linksInput" placeholder="请输入京东商品链接，每行一个&#10;例如：&#10;https://item.jd.com/100207440191.html&#10;https://item.jd.com/3742086.html"></textarea>
+          <input id="rootFolderInput" class="folder-input" type="text" value="jd-products" placeholder="本次保存到哪个大文件夹，例如：3月家电采集">
           <div class="input-hint">
-            支持 item.jd.com 和 item.jd.cn 格式的链接，每行一个
+            支持 item.jd.com、item.jd.cn、union-click.jd.com 链接。可以每行一个，也可以直接粘贴整段文本；像 `//union-click...` 这种链接也会自动补全并提取。
           </div>
         </div>
       </div>
@@ -437,6 +485,18 @@
       <div class="section hidden" id="logSection">
         <div class="section-title">运行日志</div>
         <div class="log-section" id="logSectionContent"></div>
+      </div>
+
+      <div class="section hidden" id="failedSection">
+        <div class="section-title">失败链接</div>
+        <div class="failed-box">
+          <div class="failed-header">
+            <div class="failed-title">采集失败的链接会集中列在这里，方便你重新采集</div>
+            <button class="btn btn-warning" id="copyFailedBtn" type="button">复制失败链接</button>
+          </div>
+          <textarea class="failed-textarea" id="failedLinksOutput" readonly placeholder="采集失败后，这里会显示失败链接"></textarea>
+          <div class="failed-hint" id="failedHint">当前还没有失败链接</div>
+        </div>
       </div>
     </div>
   </div>

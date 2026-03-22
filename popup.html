@@ -49,6 +49,28 @@
       background: #fff3e0;
       color: #ef6c00;
     }
+    .field {
+      margin-bottom: 12px;
+      text-align: left;
+    }
+    .field-label {
+      display: block;
+      font-size: 12px;
+      color: #666;
+      margin-bottom: 6px;
+      font-weight: 600;
+    }
+    .field-input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      font-size: 13px;
+    }
+    .field-input:focus {
+      outline: none;
+      border-color: #e52e1a;
+    }
     .btn {
       width: 100%;
       padding: 12px 20px;
@@ -321,6 +343,10 @@
       </div>
     </div>
     <div class="status" id="status">请在京东页面使用</div>
+    <div class="field">
+      <label class="field-label" for="rootFolderInput">本次保存到大文件夹</label>
+      <input class="field-input" id="rootFolderInput" type="text" value="jd-products" placeholder="例如：3月家电采集">
+    </div>
     <button class="btn" id="collectBtn">开始采集</button>
     <button class="btn secondary" id="exportBtn" disabled style="display: none;">导出数据</button>
     <button class="btn" id="downloadImagesBtn" disabled style="display: none;">保存图片到本地</button>

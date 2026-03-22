@@ -27,7 +27,7 @@ class BatchQueue {
   add(links) {
     const items = Array.isArray(links) ? links : [links];
     items.forEach(link => {
-      const url = link.trim();
+      const url = normalizeJDUrl(link);
       if (!url) return;
       if (!this.isValidJDUrl(url)) {
         console.warn(`跳过非京东链接: ${url}`);
@@ -50,7 +50,9 @@ class BatchQueue {
   isValidJDUrl(url) {
     try {
       const parsed = new URL(url);
-      return parsed.hostname === 'item.jd.com' || parsed.hostname === 'item.jd.cn';
+      return parsed.hostname === 'item.jd.com' ||
+        parsed.hostname === 'item.jd.cn' ||
+        parsed.hostname === 'union-click.jd.com';
     } catch { return false; }
   }
 
@@ -217,6 +219,134 @@ class BatchQueue {
     this.runPromise = null;
     this.reportProgress();
   }
+}
+
+function normalizeJDUrl(url) {
+  const value = String(url || '').trim();
+  if (!value) return '';
+  if (value.startsWith('//')) return `https:${value}`;
+  return value;
+}
+
+function canonicalizeJDUrl(url) {
+  const normalized = normalizeJDUrl(url);
+  if (!normalized) return '';
+
+  try {
+    const parsed = new URL(normalized);
+    parsed.hash = '';
+
+    if (parsed.hostname === 'union-click.jd.com') {
+      const sortedParams = Array.from(parsed.searchParams.entries())
+        .sort(([a], [b]) => a.localeCompare(b));
+      parsed.search = '';
+      sortedParams.forEach(([key, value]) => {
+        parsed.searchParams.append(key, value);
+      });
+      return parsed.toString();
+    }
+
+    return parsed.toString();
+  } catch {
+    return normalized;
+  }
+}
+
+function extractJDItemUrls(rawText) {
+  const text = String(rawText || '');
+  const matches = text.match(/(?:https?:)?\/\/(?:item\.jd\.(?:com|cn)\/\d+\.html|union-click\.jd\.com\/jdc\?[^\s"'<>]*)[^\s"'<>]*/g) || [];
+  const uniqueUrls = new Map();
+
+  matches
+    .map((url) => normalizeJDUrl(url.replace(/[)\],.;!?]+$/g, '').trim()))
+    .filter(Boolean)
+    .forEach((url) => {
+      const key = canonicalizeJDUrl(url);
+      if (!key || uniqueUrls.has(key)) return;
+      uniqueUrls.set(key, url);
+    });
+
+  return Array.from(uniqueUrls.values());
+}
+
+function isDirectItemUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return (parsed.hostname === 'item.jd.com' || parsed.hostname === 'item.jd.cn') &&
+      /\/\d+\.html/i.test(parsed.pathname || '');
+  } catch {
+    return false;
+  }
+}
+
+function isUnionClickUrl(url) {
+  try {
+    return new URL(url).hostname === 'union-click.jd.com';
+  } catch {
+    return false;
+  }
+}
+
+async function resolveUnionClickUrl(url, options = {}) {
+  if (!isUnionClickUrl(url)) {
+    return url;
+  }
+
+  const timeoutMs = options.timeoutMs || 20000;
+
+  return new Promise((resolve) => {
+    let tabId = null;
+    let timer = null;
+    let settled = false;
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      chrome.tabs.onUpdated.removeListener(handleUpdated);
+      if (tabId) {
+        chrome.tabs.remove(tabId).catch(() => {});
+      }
+    };
+
+    const finish = (finalUrl) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(finalUrl || url);
+    };
+
+    const handleUpdated = (updatedTabId, changeInfo, tab) => {
+      if (updatedTabId !== tabId) return;
+
+      const candidateUrl = changeInfo.url || tab?.url || '';
+      if (isDirectItemUrl(candidateUrl)) {
+        finish(candidateUrl);
+        return;
+      }
+
+      if (changeInfo.status === 'complete' && candidateUrl && !isUnionClickUrl(candidateUrl)) {
+        finish(candidateUrl);
+      }
+    };
+
+    timer = setTimeout(() => finish(url), timeoutMs);
+    chrome.tabs.onUpdated.addListener(handleUpdated);
+
+    chrome.tabs.create({ url, active: false }, (tab) => {
+      if (chrome.runtime.lastError || !tab?.id) {
+        finish(url);
+        return;
+      }
+
+      tabId = tab.id;
+
+      if (isDirectItemUrl(tab.url || '')) {
+        finish(tab.url);
+      }
+    });
+  });
 }
 
 function getCommentDedupKey(comment) {
@@ -610,7 +740,8 @@ class BatchCollector {
   }
 
   async processUrl(url) {
-    console.log(`>>> [BatchCollector] 开始处理URL: ${url}`);
+    const targetUrl = await resolveUnionClickUrl(url);
+    console.log(`>>> [BatchCollector] 开始处理URL: ${targetUrl}`);
 
     return new Promise((resolve, reject) => {
       let tabId = null;
@@ -656,7 +787,7 @@ class BatchCollector {
 
       // 设置超时时间（4分钟）
       timeoutId = setTimeout(() => {
-        console.error(`>>> [BatchCollector] 超时！tabId: ${tabId}, url: ${url}`);
+        console.error(`>>> [BatchCollector] 超时！tabId: ${tabId}, url: ${targetUrl}`);
         cleanup();
         chrome.tabs.remove(tabId).catch(() => {});
         reject(new Error('采集超时（4分钟）'));
@@ -672,7 +803,7 @@ class BatchCollector {
               cleanup();
               const enrichedData = await runTaskWithTimeout(
                 'batch-result-enrich',
-                () => enrichBatchResult(tabId, url, message.data),
+                () => enrichBatchResult(tabId, targetUrl, message.data),
                 30000,
                 message.data
               );
@@ -720,7 +851,7 @@ class BatchCollector {
         });
       };
 
-      chrome.tabs.create({ url, active: true }, (tab) => {
+      chrome.tabs.create({ url: targetUrl, active: true }, (tab) => {
         if (chrome.runtime.lastError) {
           console.error(`>>> [BatchCollector] 创建标签页失败:`, chrome.runtime.lastError);
           cleanup();
@@ -729,7 +860,7 @@ class BatchCollector {
         }
 
         tabId = tab.id;
-        console.log(`>>> [BatchCollector] 标签页已创建: ${tabId}, URL: ${url}`);
+        console.log(`>>> [BatchCollector] 标签页已创建: ${tabId}, URL: ${targetUrl}`);
 
         // 监听标签页更新，等待页面完全加载
         let pageLoaded = false;
@@ -900,6 +1031,8 @@ let completionReturnTimer = null;
 let batchPageTabId = null;
 let batchPageWindowId = null;
 let isDownloadingMedia = false;
+let resolvedSuccessKeys = new Set();
+const DEFAULT_ROOT_FOLDER = 'jd-products';
 
 // ========== 页面逻辑 ==========
 
@@ -907,10 +1040,11 @@ let batchCollector = null;
 let collectedData = [];
 
 const elements = {
-  linksInput: null, startBtn: null, pauseBtn: null, resumeBtn: null,
+  linksInput: null, rootFolderInput: null, startBtn: null, pauseBtn: null, resumeBtn: null,
   stopBtn: null, retryBtn: null, exportBtn: null, exportExcelBtn: null, exportCSVBtn: null, exportJSONBtn: null, downloadMediaBtn: null, clearBtn: null, backBtn: null,
   statusBadge: null, progressSection: null, progressFill: null,
   queueSection: null, queueList: null, logSection: null, logSectionContent: null,
+  failedSection: null, failedLinksOutput: null, failedHint: null, copyFailedBtn: null,
   totalCount: null, pendingCount: null, processingCount: null,
   completedCount: null, failedCount: null,
   completionOverlay: null, completionDesc: null,
@@ -923,6 +1057,9 @@ const elements = {
 document.addEventListener('DOMContentLoaded', () => {
   initElements();
   initEvents();
+  restoreRootFolderSelection().catch((error) => {
+    console.warn('[BatchPage] failed to restore root folder:', error.message);
+  });
   captureBatchPageContext().catch((error) => {
     console.warn('[BatchPage] failed to capture tab context:', error.message);
   });
@@ -931,6 +1068,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function initElements() {
   elements.linksInput = document.getElementById('linksInput');
+  elements.rootFolderInput = document.getElementById('rootFolderInput');
   elements.startBtn = document.getElementById('startBtn');
   elements.pauseBtn = document.getElementById('pauseBtn');
   elements.resumeBtn = document.getElementById('resumeBtn');
@@ -949,6 +1087,10 @@ function initElements() {
   elements.queueList = document.getElementById('queueList');
   elements.logSection = document.getElementById('logSection');
   elements.logSectionContent = document.getElementById('logSectionContent');
+  elements.failedSection = document.getElementById('failedSection');
+  elements.failedLinksOutput = document.getElementById('failedLinksOutput');
+  elements.failedHint = document.getElementById('failedHint');
+  elements.copyFailedBtn = document.getElementById('copyFailedBtn');
   elements.totalCount = document.getElementById('totalCount');
   elements.pendingCount = document.getElementById('pendingCount');
   elements.processingCount = document.getElementById('processingCount');
@@ -965,6 +1107,23 @@ function initElements() {
   elements.completionExportCsvBtn = document.getElementById('completionExportCsvBtn');
 }
 
+function getSelectedRootFolder() {
+  return sanitizeFilename(elements.rootFolderInput?.value || DEFAULT_ROOT_FOLDER, DEFAULT_ROOT_FOLDER);
+}
+
+async function persistRootFolderSelection() {
+  const rootFolder = getSelectedRootFolder();
+  await chrome.storage.local.set({ preferredRootFolder: rootFolder });
+  return rootFolder;
+}
+
+async function restoreRootFolderSelection() {
+  const result = await chrome.storage.local.get(['preferredRootFolder']);
+  if (elements.rootFolderInput) {
+    elements.rootFolderInput.value = result.preferredRootFolder || DEFAULT_ROOT_FOLDER;
+  }
+}
+
 function initEvents() {
   elements.startBtn.addEventListener('click', handleStart);
   elements.pauseBtn.addEventListener('click', handlePause);
@@ -976,6 +1135,7 @@ function initEvents() {
   elements.exportJSONBtn.addEventListener('click', () => handleExport('json'));
   elements.downloadMediaBtn.addEventListener('click', handleDownloadMedia);
   elements.clearBtn.addEventListener('click', handleClear);
+  elements.copyFailedBtn.addEventListener('click', handleCopyFailedLinks);
   elements.backBtn.addEventListener('click', handleBack);
   elements.completionReturnBtn.addEventListener('click', () => returnToCollectorPage());
   elements.completionStayBtn.addEventListener('click', () => {
@@ -1071,12 +1231,15 @@ async function returnToCollectorPage() {
 }
 
 async function persistBatchResults(stats) {
+  const baseFolder = getSelectedRootFolder();
   const summary = {
     total: stats?.total || collectedData.length,
     completed: stats?.completed || 0,
     failed: stats?.failed || 0,
     finishedAt: new Date().toISOString(),
-    from: 'batch'
+    from: 'batch',
+    failedLinks: getFailedLinksText(),
+    baseFolder
   };
 
   await chrome.storage.local.set({
@@ -1085,6 +1248,37 @@ async function persistBatchResults(stats) {
   });
 
   return summary;
+}
+
+async function downloadFailedLinksFile(summary) {
+  const failedLinks = String(summary?.failedLinks || '').trim();
+  if (!failedLinks) return null;
+  const baseFolder = sanitizeFilename(summary?.baseFolder || DEFAULT_ROOT_FOLDER, DEFAULT_ROOT_FOLDER);
+
+  const timestamp = new Date().toISOString().slice(0, 19).replace(/[:-]/g, '').replace('T', '_');
+  const content = [
+    `批量采集失败链接`,
+    `生成时间: ${new Date().toLocaleString()}`,
+    `失败数量: ${summary?.failed || 0}`,
+    '',
+    failedLinks
+  ].join('\n');
+
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const filename = `${baseFolder}/failed-links_${timestamp}.txt`;
+
+  try {
+    await chrome.downloads.download({
+      url,
+      filename,
+      saveAs: false,
+      conflictAction: 'uniquify'
+    });
+    return filename;
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 function showCompletionOverlay(summary) {
@@ -1107,6 +1301,17 @@ async function finalizeBatchCollection(stats) {
     elements.completionDesc.textContent = `采集已完成，正在自动下载商品头图、视频和评论。成功 ${summary.completed || 0} 条，失败 ${summary.failed || 0} 条。`;
   }
   document.title = `采集完成 (${summary.completed || 0}/${summary.total || 0})`;
+  if ((summary.failed || 0) > 0) {
+    try {
+      const failedFilename = await downloadFailedLinksFile(summary);
+      if (failedFilename) {
+        addLog(`已自动保存失败链接文件: ${failedFilename}`, 'warn');
+      }
+    } catch (error) {
+      console.error('保存失败链接文件失败', error);
+      addLog(`保存失败链接文件失败: ${error.message}`, 'error');
+    }
+  }
   if ((summary.completed || 0) > 0) {
     handleDownloadMedia().catch((error) => {
       console.error('自动下载失败', error);
@@ -1122,15 +1327,18 @@ async function handleStart() {
     return;
   }
 
-  const links = input.split('\n').map(line => line.trim()).filter(line => line.length > 0);
+  const selectedRootFolder = await persistRootFolderSelection();
+  const links = extractJDItemUrls(input);
   if (links.length === 0) {
-    addLog('没有有效的链接', 'error');
+    addLog('没有识别到有效商品链接，请粘贴 item.jd.com 或 item.jd.cn 商品详情页链接', 'error');
     return;
   }
 
   addLog(`解析到 ${links.length} 个链接`, 'info');
+  addLog(`本次保存到大文件夹: ${selectedRootFolder}`, 'info');
   await captureBatchPageContext();
   collectedData = [];
+  resolvedSuccessKeys = new Set();
   document.title = '批量采集';
   cancelCompletionReturn();
   if (elements.completionOverlay) {
@@ -1144,13 +1352,21 @@ async function handleStart() {
       updateQueueDisplay();
     },
     onItemComplete: (item, result) => {
-      addLog(`采集成功: ${item.url}`, 'info');
-      collectedData.push(result);
+      const dedupeKey = result?.skuId || result?.url || item.url;
+      if (resolvedSuccessKeys.has(dedupeKey)) {
+        addLog(`已跳过重复商品: ${result?.title || item.url}`, 'warn');
+      } else {
+        resolvedSuccessKeys.add(dedupeKey);
+        addLog(`采集成功: ${item.url}`, 'info');
+        collectedData.push(result);
+      }
       updateQueueDisplay();
+      updateFailedLinksDisplay();
     },
     onItemFail: (item, error) => {
       addLog(`采集失败: ${item.url} - ${error.message}`, 'error');
       updateQueueDisplay();
+      updateFailedLinksDisplay();
     },
     onAllComplete: (stats) => {
       addLog(`采集完成！成功: ${stats.completed}, 失败: ${stats.failed}`, 'info');
@@ -1172,9 +1388,11 @@ async function handleStart() {
   elements.progressSection.classList.remove('hidden');
   elements.queueSection.classList.remove('hidden');
   elements.logSection.classList.remove('hidden');
+  elements.failedSection.classList.remove('hidden');
 
   updateProgress(batchCollector.getStats());
   updateQueueDisplay();
+  updateFailedLinksDisplay();
   setStatus('running');
   updateButtons('running');
 
@@ -1221,9 +1439,25 @@ function handleRetry() {
     addLog('重新采集失败的任务', 'info');
     setStatus('running');
     updateButtons('running');
+    updateFailedLinksDisplay();
     batchCollector.start().catch(error => {
       addLog(`重试失败: ${error.message}`, 'error');
     });
+  }
+}
+
+async function handleCopyFailedLinks() {
+  const failedLinks = getFailedLinksText();
+  if (!failedLinks) {
+    addLog('当前没有失败链接可复制', 'warn');
+    return;
+  }
+
+  try {
+    await navigator.clipboard.writeText(failedLinks);
+    addLog('已复制失败链接，可直接重新粘贴采集', 'info');
+  } catch (error) {
+    addLog(`复制失败链接失败: ${error.message}`, 'error');
   }
 }
 
@@ -1291,6 +1525,41 @@ function sanitizeFilename(value, fallback = 'untitled') {
     .slice(0, 100);
 
   return sanitized || fallback;
+}
+
+function getProductIdentityKey(item, rootFolder = DEFAULT_ROOT_FOLDER) {
+  const productKey = sanitizeFilename(item?.skuId || item?.url || item?.title || 'unknown-product', 'unknown-product');
+  return `${sanitizeFilename(rootFolder, DEFAULT_ROOT_FOLDER)}::${productKey}`;
+}
+
+async function getDownloadedProductMap() {
+  const result = await chrome.storage.local.get(['downloadedProductMap']);
+  return result.downloadedProductMap && typeof result.downloadedProductMap === 'object'
+    ? result.downloadedProductMap
+    : {};
+}
+
+async function markProductDownloaded(item, folder, rootFolder = DEFAULT_ROOT_FOLDER) {
+  const map = await getDownloadedProductMap();
+  map[getProductIdentityKey(item, rootFolder)] = {
+    title: item?.title || '',
+    folder: folder || '',
+    downloadedAt: new Date().toISOString()
+  };
+  await chrome.storage.local.set({ downloadedProductMap: map });
+}
+
+function categorizeFailureReason(message) {
+  const text = String(message || '').toLowerCase();
+  if (!text) return '未知错误';
+  if (text.includes('超时')) return '页面超时';
+  if (text.includes('跳转')) return '跳转失败';
+  if (text.includes('图片')) return '图片下载失败';
+  if (text.includes('视频')) return '视频下载失败';
+  if (text.includes('下载')) return '下载失败';
+  if (text.includes('不是京东商品详情页')) return '链接落页错误';
+  if (text.includes('采集结果无效')) return '结果无效';
+  return '其他错误';
 }
 
 function getMediaExtension(url, fallback = 'jpg') {
@@ -1435,12 +1704,19 @@ async function downloadImageAsset(url, filenameWithoutExt) {
 
 async function downloadProductMedia(item, options = {}) {
   const mediaQueue = buildProductMediaQueue(item);
-  const rootFolder = `${options.baseFolder || 'jd-products'}/${getProductFolderName(item)}`;
+  const baseFolder = sanitizeFilename(options.baseFolder || DEFAULT_ROOT_FOLDER, DEFAULT_ROOT_FOLDER);
+  const rootFolder = `${baseFolder}/${getProductFolderName(item)}`;
+  const downloadedMap = await getDownloadedProductMap();
+  const identityKey = getProductIdentityKey(item, baseFolder);
+
+  if (downloadedMap[identityKey]) {
+    return { success: 0, failed: 0, total: 0, folderName: rootFolder, skipped: true };
+  }
 
   await downloadProductMetadata(item, rootFolder);
 
   if (mediaQueue.length === 0) {
-    return { success: 0, failed: 0, total: 0, folderName: rootFolder };
+    return { success: 0, failed: 0, total: 0, folderName: rootFolder, skipped: false };
   }
 
   let success = 0;
@@ -1471,7 +1747,10 @@ async function downloadProductMedia(item, options = {}) {
     await new Promise((resolve) => setTimeout(resolve, options.delayMs || 200));
   }
 
-  return { success, failed, total: mediaQueue.length, folderName: rootFolder };
+  if (failed === 0) {
+    await markProductDownloaded(item, rootFolder, baseFolder);
+  }
+  return { success, failed, total: mediaQueue.length, folderName: rootFolder, skipped: false };
 }
 
 async function handleDownloadMedia() {
@@ -1500,6 +1779,7 @@ async function handleDownloadMedia() {
   let mediaFailed = 0;
 
   try {
+    const baseFolder = getSelectedRootFolder();
     addLog(`开始批量下载商品头图、视频和评论，共 ${items.length} 个商品`, 'info');
 
     for (let i = 0; i < items.length; i++) {
@@ -1508,7 +1788,7 @@ async function handleDownloadMedia() {
       addLog(`开始下载第 ${i + 1}/${items.length} 个商品: ${folderLabel}`, 'info');
 
       const result = await downloadProductMedia(item, {
-        baseFolder: 'jd-products',
+        baseFolder,
         delayMs: 250,
         onProgress: ({ success, failed, total }) => {
           document.title = `下载媒体 (${i + 1}/${items.length})`;
@@ -1521,7 +1801,9 @@ async function handleDownloadMedia() {
       mediaSuccess += result.success;
       mediaFailed += result.failed;
 
-      if (result.total === 0) {
+      if (result.skipped) {
+        addLog(`已跳过已下载商品: ${folderLabel}`, 'warn');
+      } else if (result.total === 0) {
         productFailed++;
         addLog(`跳过 ${folderLabel}，未发现可下载的头图或视频`, 'warn');
       } else if (result.failed === result.total) {
@@ -1548,10 +1830,14 @@ function handleClear() {
   if (batchCollector) batchCollector.clear();
   cancelCompletionReturn();
   collectedData = [];
+  resolvedSuccessKeys = new Set();
   elements.linksInput.value = '';
   elements.progressSection.classList.add('hidden');
   elements.queueSection.classList.add('hidden');
+  elements.failedSection.classList.add('hidden');
   elements.logSectionContent.innerHTML = '';
+  elements.failedLinksOutput.value = '';
+  elements.failedHint.textContent = '当前还没有失败链接';
   if (elements.completionOverlay) {
     elements.completionOverlay.classList.remove('show');
   }
@@ -1634,6 +1920,41 @@ function updateQueueDisplay() {
   }
 
   elements.queueList.innerHTML = html || '<div class="queue-item" style="justify-content: center; color: #999;">队列为空</div>';
+}
+
+function getFailedLinksText() {
+  if (!batchCollector || !Array.isArray(batchCollector.queue.failed)) {
+    return '';
+  }
+
+  return batchCollector.queue.failed
+    .map((item) => item?.url || '')
+    .filter(Boolean)
+    .join('\n');
+}
+
+function updateFailedLinksDisplay() {
+  if (!elements.failedSection || !elements.failedLinksOutput || !elements.failedHint) return;
+
+  const failedLinks = getFailedLinksText();
+  elements.failedLinksOutput.value = failedLinks;
+
+  if (failedLinks) {
+    elements.failedSection.classList.remove('hidden');
+    const count = failedLinks.split('\n').filter(Boolean).length;
+    const reasonCounts = (batchCollector?.queue?.failed || []).reduce((acc, item) => {
+      const label = categorizeFailureReason(item?.error);
+      acc[label] = (acc[label] || 0) + 1;
+      return acc;
+    }, {});
+    const reasonSummary = Object.entries(reasonCounts).map(([label, num]) => `${label} ${num}`).join('，');
+    elements.failedHint.textContent = `共有 ${count} 个失败链接。${reasonSummary ? `失败分类：${reasonSummary}。` : ''}你可以复制后重新粘贴到输入框采集`;
+  } else {
+    if (batchCollector) {
+      elements.failedSection.classList.remove('hidden');
+    }
+    elements.failedHint.textContent = '当前还没有失败链接';
+  }
 }
 
 function setStatus(status) {
